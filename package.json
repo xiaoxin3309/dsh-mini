@@ -1,7 +1,7 @@
 {
   "name": "dsh-mini",
-  "version": "0.1.20",
-  "description": "DSH 常驻小窗插件：把当前会话一键弹出为独立置顶小窗（WebView2 原生窗口），含整屏/框选截图、划词「问大肥鱼」、全局快捷键与截图自动复制",
+  "version": "0.1.21",
+  "description": "DSH 常驻小窗插件：把当前会话一键弹出为独立置顶小窗（WebView2 原生窗口），含整屏/框选截图、划词「问大肥鱼」、划词翻译（独立窗口、英/美发音、追问）、全局快捷键与截图自动复制",
   "type": "module",
   "main": "lib/index.js",
   "license": "MIT",
@@ -11,6 +11,7 @@
     "dsh-plugin",
     "always-on-top",
     "screenshot",
+    "translation",
     "webview2"
   ],
   "homepage": "https://github.com/xiaoxin3309/dsh-mini#readme",

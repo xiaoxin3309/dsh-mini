@@ -16,6 +16,9 @@ region-overlay*.png
 app/bin/data/
 app/bin/hud-bin.log
 
+# WebView2 user-data dir (cookies, cache, logs) — created next to the exe on first run
+app/bin/webview2/
+
 # ad-hoc test captures
 after-reboot-window.png
 

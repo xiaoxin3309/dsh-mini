@@ -41,8 +41,40 @@
     background: #fafafa; color: #3f3f46; border-radius: 0 8px 8px 0; font-size: 13px;
   }
   .answer strong { font-weight: 650; color: #18181b; }
+  .spk {
+    display: inline-flex; align-items: center; justify-content: center;
+    margin-left: 6px; padding: 0 5px; height: 18px; min-width: 18px;
+    border: 1px solid #e2e3e8; border-radius: 999px; background: #fff;
+    font: 11px/1 -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    color: #52525b; cursor: pointer; vertical-align: 1px; user-select: none;
+  }
+  .spk:hover { background: #f4f4f5; border-color: #d4d4d8; }
+  .spk.on { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+  .spk.busy { opacity: .45; }
   .hint { color: #a1a1aa; font-size: 12.5px; }
   .error { color: #b42318; font-size: 13px; }
+  .thread { display: none; }
+  .thread.on { display: block; }
+  .qa { margin: 16px 0 0; padding: 10px 12px; background: #f7f7f8; border-radius: 10px; }
+  .qa .q { font-size: 13px; font-weight: 600; color: #18181b; margin: 0 0 6px; word-break: break-word; }
+  .qa .q::before { content: "问 "; color: #a1a1aa; font-weight: 400; }
+  .qa .a { font-size: 13.5px; color: #27272a; white-space: pre-wrap; word-break: break-word; }
+  .qa .a strong { font-weight: 650; color: #18181b; }
+  .qa .a ul { margin: 4px 0 0; padding-left: 18px; }
+  .askbar { display: none; gap: 8px; padding: 8px 14px; border-top: 1px solid #ececef; flex: none; }
+  .askbar.on { display: flex; }
+  .askbar input {
+    flex: 1; min-width: 0; border: 1px solid #e0e1e5; border-radius: 8px;
+    padding: 6px 10px; font: 13px -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    color: #18181b; background: #fff; outline: none;
+  }
+  .askbar input:focus { border-color: #c7d2fe; box-shadow: 0 0 0 3px #eef2ff; }
+  .askbar button {
+    border: 1px solid #e0e1e5; background: #fff; border-radius: 8px;
+    padding: 5px 12px; font-size: 12.5px; color: #3f3f46; cursor: pointer;
+  }
+  .askbar button:hover:not(:disabled) { background: #f4f4f5; }
+  .askbar button:disabled { opacity: .5; cursor: default; }
   footer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #ececef; flex: none; }
   footer button {
     border: 1px solid #e0e1e5; background: #fff; border-radius: 8px;
@@ -62,7 +94,12 @@
 <main>
   <div class="src" id="src"></div>
   <div class="answer" id="answer"><span class="hint">等待选中内容…</span></div>
+  <div class="thread" id="thread"></div>
 </main>
+<div class="askbar" id="askbar">
+  <input id="ask" type="text" placeholder="继续追问，回车发送…" autocomplete="off" spellcheck="false">
+  <button id="send" type="button">追问</button>
+</div>
 <footer>
   <button id="ctx" type="button" disabled>结合上下文</button>
   <button id="retry" type="button" disabled>重新翻译</button>
@@ -78,15 +115,21 @@
   var btnRetry = document.getElementById('retry');
   var btnCopy = document.getElementById('copy');
   var btnClose = document.getElementById('close');
+  var threadEl = document.getElementById('thread');
+  var askbar = document.getElementById('askbar');
+  var askInput = document.getElementById('ask');
+  var btnSend = document.getElementById('send');
 
   var seq = -1, id = '', text = '', busy = false, finished = false;
   var controller = null, answerText = '', mode = 'translate';
+  var asking = false;
 
   function setStat(s) { stat.textContent = s || ''; }
   function setBusy(on) {
     busy = on;
     btnCtx.disabled = on || !id;
     btnRetry.disabled = on || !id;
+    if (btnSend) btnSend.disabled = on || asking;
   }
 
   function inline(s) {
@@ -141,13 +184,122 @@
     if (controller) { try { controller.abort(); } catch (e) {} controller = null; }
   }
 
+  /* ---------------------------------------------------------------- speech */
+
+  var player = new Audio();
+  var audioUrls = Object.create(null);
+  var playingBtn = null;
+
+  function stopSpeech() {
+    try { player.pause(); player.currentTime = 0; } catch (e) {}
+    if (playingBtn) { playingBtn.classList.remove('on'); playingBtn = null; }
+  }
+
+  function playUrl(url, btn) {
+    stopSpeech();
+    playingBtn = btn || null;
+    if (btn) btn.classList.add('on');
+    player.src = url;
+    var started = player.play();
+    if (started && started.catch) started.catch(function () {});
+  }
+
+  player.addEventListener('ended', function () {
+    if (playingBtn) { playingBtn.classList.remove('on'); playingBtn = null; }
+  });
+
+  /* Last resort when the pronunciation service is unreachable: the WebView can speak
+     through the Windows voices. Only American ones are installed by default, so an
+     offline "英" click will still sound American — better than a dead button. */
+  function speakLocal(text) {
+    try {
+      if (!window.speechSynthesis) return;
+      var utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'en-US';
+      utter.rate = 0.95;
+      var voices = window.speechSynthesis.getVoices() || [];
+      for (var i = 0; i < voices.length; i++) {
+        if (/^en[-_]/i.test(voices[i].lang || '')) { utter.voice = voices[i]; utter.lang = voices[i].lang; break; }
+      }
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utter);
+    } catch (e) {}
+  }
+
+  function speak(text, voice, btn) {
+    text = String(text || '').trim();
+    if (!text) return;
+    var key = voice + '\u0000' + text;
+    if (audioUrls[key]) { playUrl(audioUrls[key], btn); return; }
+    if (btn) btn.classList.add('busy');
+    fetch('/dsh-mini/translate/tts?voice=' + encodeURIComponent(voice) + '&text=' + encodeURIComponent(text))
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        audioUrls[key] = url;
+        playUrl(url, btn);
+      })
+      .catch(function () { speakLocal(text); })
+      .then(function () { if (btn) btn.classList.remove('busy'); });
+  }
+
+  function speakerButton(label, title, text, voice) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'spk';
+    btn.textContent = label;
+    btn.title = title;
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      speak(text, voice, btn);
+    });
+    return btn;
+  }
+
+  /* The prompt fixes the answer's shape, so the speakable pieces are findable without
+     asking the model for extra markup: a list item's bold head is the word or phrase,
+     a bare paragraph is a translation of the selected text. */
+  function decorate() {
+    var items = answer.querySelectorAll('li:not(.sub)');
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].getAttribute('data-spk')) continue;
+      var strong = items[i].querySelector('strong');
+      if (!strong) continue;
+      var chunk = (strong.textContent || '').trim();
+      if (!chunk || chunk.length > 80 || !/[A-Za-z]/.test(chunk)) continue;
+      items[i].setAttribute('data-spk', '1');
+      items[i].appendChild(speakerButton('英', '英音', chunk, 'uk'));
+      items[i].appendChild(speakerButton('美', '美音', chunk, 'us'));
+    }
+    /* One speaker per answer, on the first real paragraph: the answer can be several
+       paragraphs deep, and a button on each of them would just be noise. */
+    for (var j = 0; j < answer.children.length && text && /[A-Za-z]/.test(text); j++) {
+      var node = answer.children[j];
+      if (!node || node.tagName !== 'DIV') continue;
+      /* The `> …` tail is the model's conclusion, not a translation to read aloud. */
+      if (/(^|\s)quote(\s|$)/.test(node.className || '')) continue;
+      node.appendChild(speakerButton('\uD83D\uDD0A', '朗读这段原文', text, 'us'));
+      break;
+    }
+  }
+
+  function paint(html) {
+    answer.innerHTML = html;
+    decorate();
+  }
+
   function run(nextMode) {
     if (!id || !text) return;
     abort();
+    stopSpeech();
     mode = nextMode;
     answerText = '';
     finished = false;
-    answer.innerHTML = '<span class="hint">正在翻译…</span>';
+    paint('<span class="hint">正在翻译…</span>');
     setBusy(true);
     setStat(nextMode === 'context' ? '结合截图再看一次' : '');
 
@@ -182,7 +334,9 @@
     });
   }
 
-  function consume(chunk) {
+  /* SSE frames are `event: x\ndata: {...}\n\n`; both the first pass and the follow-up
+     thread read them through this one parser. */
+  function parseEvent(chunk) {
     var event = 'message', data = '';
     var lines = chunk.split('\n');
     for (var i = 0; i < lines.length; i++) {
@@ -191,12 +345,18 @@
       else if (line.indexOf('data:') === 0) data += line.slice(5).trim();
     }
     var payload = null;
-    try { payload = data ? JSON.parse(data) : null; } catch (e) { return; }
+    try { payload = data ? JSON.parse(data) : null; } catch (e) { payload = null; }
+    return { event: event, payload: payload };
+  }
+
+  function consume(chunk) {
+    var parsed = parseEvent(chunk), event = parsed.event, payload = parsed.payload;
+    if (!payload && event !== 'done') return;
     if (event === 'start') {
       if (payload && payload.model) setStat('模型 ' + payload.model);
     } else if (event === 'delta') {
       answerText += payload.text || '';
-      answer.innerHTML = render(answerText);
+      paint(render(answerText));
     } else if (event === 'warn') {
       setStat(String(payload.message || ''));
     } else if (event === 'error') {
@@ -209,23 +369,117 @@
   function done() {
     if (finished) return;
     finished = true;
-    answer.innerHTML = render(answerText) || '<span class="hint">没有结果</span>';
+    paint(render(answerText) || '<span class="hint">没有结果</span>');
     setStat('');
     setBusy(false);
+    showAsk();
   }
 
   function finish(html) {
     if (finished) return;
     finished = true;
-    answer.innerHTML = html;
+    paint(html);
     setBusy(false);
+  }
+
+  /* ------------------------------------------------------------- follow-ups */
+
+  function showAsk() {
+    askbar.classList.add('on');
+  }
+
+  function resetAsk() {
+    asking = false;
+    askbar.classList.remove('on');
+    threadEl.classList.remove('on');
+    threadEl.innerHTML = '';
+    askInput.value = '';
+    btnSend.disabled = false;
+  }
+
+  function scrollMain() {
+    var box = document.querySelector('main');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+
+  /* One question, one streamed answer, appended under the translation. The thread is
+     kept on screen only: the record stores it, the page reads it back on the next click
+     of the same entry, and a new selection starts from an empty thread. */
+  function askQuestion() {
+    var question = askInput.value.trim();
+    if (!question || asking || busy || !id || !finished) return;
+    asking = true;
+    btnSend.disabled = true;
+    askInput.value = '';
+    setStat('追问中…');
+
+    var turn = document.createElement('div');
+    turn.className = 'qa';
+    var qEl = document.createElement('div');
+    qEl.className = 'q';
+    qEl.textContent = question;
+    var aEl = document.createElement('div');
+    aEl.className = 'a';
+    aEl.innerHTML = '<span class="hint">正在回答…</span>';
+    turn.appendChild(qEl);
+    turn.appendChild(aEl);
+    threadEl.appendChild(turn);
+    threadEl.classList.add('on');
+    scrollMain();
+
+    var ctl = new AbortController();
+    var askText = '';
+    fetch('/dsh-mini/translate/ask', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: id, question: question }),
+      signal: ctl.signal
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var reader = res.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = '';
+      function pump() {
+        return reader.read().then(function (step) {
+          if (step.done) return;
+          buffer += decoder.decode(step.value, { stream: true });
+          var cut = buffer.indexOf('\n\n');
+          while (cut >= 0) {
+            var ev = parseEvent(buffer.slice(0, cut));
+            buffer = buffer.slice(cut + 2);
+            cut = buffer.indexOf('\n\n');
+            if (ev.event === 'delta') {
+              askText += (ev.payload && ev.payload.text) || '';
+              aEl.innerHTML = render(askText);
+              scrollMain();
+            } else if (ev.event === 'error') {
+              aEl.innerHTML = '<span class="error">' + esc((ev.payload && ev.payload.message) || '失败') + '</span>';
+            } else if (ev.event === 'done') {
+              aEl.innerHTML = render(askText) || '<span class="hint">没有回答</span>';
+            }
+          }
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function (err) {
+      if (err && err.name === 'AbortError') return;
+      aEl.innerHTML = '<span class="error">' + esc(err.message || err) + '</span>';
+    }).then(function () {
+      asking = false;
+      btnSend.disabled = false;
+      setStat('');
+      scrollMain();
+    });
   }
 
   function open(p) {
     id = p.id || '';
     text = p.text || '';
     src.textContent = text;
-    answer.innerHTML = '<span class="hint">正在翻译…</span>';
+    stopSpeech();
+    resetAsk();
+    paint('<span class="hint">正在翻译…</span>');
     setBusy(true);
     run('translate');
   }
@@ -246,6 +500,13 @@
 
   btnRetry.addEventListener('click', function () { run('translate'); });
   btnCtx.addEventListener('click', function () { run('context'); });
+  btnSend.addEventListener('click', askQuestion);
+  askInput.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.isComposing) {
+      ev.preventDefault();
+      askQuestion();
+    }
+  });
   btnCopy.addEventListener('click', function () {
     var value = answerText || '';
     if (!value) return;
