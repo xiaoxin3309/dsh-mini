@@ -218,6 +218,7 @@ namespace DshHud
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             Text = title;
+            Icon = AppIcon.Large();
             TopMost = true;
             ShowInTaskbar = true;
 
@@ -256,6 +257,11 @@ namespace DshHud
             watcher.QuoteRequested += AskAboutSelection;
             watcher.TranslateRequested += TranslateSelection;
             watcher.Enabled = ReadAskFlag();
+            tray.Visible = watcher.OwnsPill;
+            watcher.OwnershipGained += delegate
+            {
+                try { tray.Visible = true; } catch { }
+            };
 
             config = HudConfig.Load();
             configStamp = HudConfig.Stamp();
@@ -476,9 +482,12 @@ namespace DshHud
         private void BuildTray()
         {
             tray = new NotifyIcon();
-            tray.Icon = SystemIcons.Application;
+            tray.Icon = AppIcon.Small();
             tray.Text = "DSH \u5C0F\u7A97";
-            tray.Visible = true;
+            // Only the process that owns the pills shows a tray icon: the service owns
+            // them whenever it is alive, and two identical icons in the notification
+            // area is just noise. Visibility is fixed once the watcher is built.
+            tray.Visible = false;
             tray.DoubleClick += delegate { RestoreFromTray(); };
 
             ContextMenuStrip menu = new ContextMenuStrip();

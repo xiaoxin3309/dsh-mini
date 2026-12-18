@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -290,7 +290,7 @@ namespace DshHud
             IntPtr forceHandle = host.Handle; // create it now: hotkeys/message loop need it
             host.HotkeyPressed += OnHotkey;
 
-            watcher = new SelectionWatcher(host);
+            watcher = new SelectionWatcher(host, true);
             watcher.QuoteRequested += DeliverQuote;
             watcher.TranslateRequested += DeliverTranslate;
             SelectionWatcher.Log("service wired quote=" + watcher.HasQuoteHandler +
@@ -299,7 +299,7 @@ namespace DshHud
             SelectionReader.ClipboardFallback = config.TextFallback;
 
             tray = new NotifyIcon();
-            tray.Icon = SystemIcons.Application;
+            tray.Icon = AppIcon.Small();
             tray.Text = "DSH 划词服务";
             tray.Visible = true;
             tray.DoubleClick += delegate { OpenHud(); };

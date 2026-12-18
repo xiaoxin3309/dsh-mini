@@ -1,4 +1,4 @@
-﻿namespace DshHud
+namespace DshHud
 {
 using System;
 using System.Drawing;
@@ -130,7 +130,11 @@ internal sealed class TranslateWindow : Form
     private WebView2 web;
     private bool ready;
     private bool navigated;
+    private string loginUrl;
+    private string deskUrl;
+    private int hopRetries;
     private System.Windows.Forms.Timer urlTimer;
+    private System.Windows.Forms.Timer showTimer;
 
     internal TranslateWindow()
     {
@@ -143,7 +147,7 @@ internal sealed class TranslateWindow : Form
         Width = 470;
         Height = 560;
         BackColor = Color.White;
-        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            try { Icon = AppIcon.Large(); }
         catch { }
 
         web = new WebView2();
@@ -153,6 +157,10 @@ internal sealed class TranslateWindow : Form
         urlTimer = new System.Windows.Forms.Timer();
         urlTimer.Interval = 500;
         urlTimer.Tick += OnUrlTick;
+
+        showTimer = new System.Windows.Forms.Timer();
+        showTimer.Interval = 8000;
+        showTimer.Tick += OnShowTick;
 
         Load += delegate { Boot(); };
     }
@@ -188,6 +196,8 @@ internal sealed class TranslateWindow : Form
             CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, udf, null);
             await web.EnsureCoreWebView2Async(env);
             web.CoreWebView2.WebMessageReceived += OnMessage;
+            web.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
+            web.DefaultBackgroundColor = Color.White;
             ready = true;
             TryNavigate();
             urlTimer.Start();
@@ -223,16 +233,74 @@ internal sealed class TranslateWindow : Form
         {
             string path = Path.Combine(HudConfig.Dir, "translate-url.txt");
             if (!File.Exists(path)) return;
-            string url = File.ReadAllText(path, Encoding.UTF8).Trim();
-            if (url.Length == 0) return;
+            string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+            string first = "";
+            string second = "";
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0) continue;
+                if (first.Length == 0) first = line;
+                else { second = line; break; }
+            }
+            if (first.Length == 0) return;
             navigated = true;
             urlTimer.Stop();
-            web.CoreWebView2.Navigate(url);
+            if (second.Length > 0)
+            {
+                // DSH 0.3 accepts the launch token only on "/": the first hop trades
+                // it for the session cookie and lands on the root, dropping the query.
+                // The desk page is the second hop, same WebView2 profile, cookie sent.
+                loginUrl = first;
+                deskUrl = second;
+                SelectionWatcher.Log("desk login hop");
+                try { web.Visible = false; } catch { }
+                showTimer.Start();
+            }
+            web.CoreWebView2.Navigate(first);
         }
         catch (Exception ex)
         {
             SelectionWatcher.Log("desk navigate failed: " + ex.Message);
         }
+    }
+
+    private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        try
+        {
+            if (loginUrl != null)
+            {
+                string entry = loginUrl;
+                if (!e.IsSuccess && hopRetries < 3)
+                {
+                    hopRetries++;
+                    SelectionWatcher.Log("desk login hop retry " + hopRetries);
+                    web.CoreWebView2.Navigate(entry);
+                    return;
+                }
+                string next = deskUrl;
+                loginUrl = null;
+                deskUrl = null;
+                SelectionWatcher.Log("desk login hop " + (e.IsSuccess ? "done" : "failed"));
+                if (next != null && next.Length > 0) web.CoreWebView2.Navigate(next);
+                return;
+            }
+            showTimer.Stop();
+            web.Visible = true;
+            if (!e.IsSuccess) SelectionWatcher.Log("desk page failed: " + e.WebErrorStatus);
+        }
+        catch (Exception ex)
+        {
+            SelectionWatcher.Log("desk navigation failed: " + ex.Message);
+        }
+    }
+
+    private void OnShowTick(object sender, EventArgs e)
+    {
+        // Never leave the window stuck on an empty web control if a hop stalls.
+        showTimer.Stop();
+        try { web.Visible = true; } catch { }
     }
 }
 

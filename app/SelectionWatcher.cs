@@ -1153,9 +1153,13 @@ namespace DshHud
     {
         internal event Action<string> QuoteRequested;
         internal event Action<string, Rectangle> TranslateRequested;
+        // Raised when this process takes watching over from one that exited, so the
+        // window shell can bring its tray icon back with the pills.
+        internal event Action OwnershipGained;
 
         internal bool HasQuoteHandler { get { return QuoteRequested != null; } }
         internal bool HasTranslateHandler { get { return TranslateRequested != null; } }
+        internal bool OwnsPill { get { return pillOwned; } }
 
         private readonly Form host;
         private readonly AskButton button;
@@ -1190,9 +1194,21 @@ namespace DshHud
         private Point lastCursor;
         private System.Windows.Forms.Timer hookWatch;
 
-        internal SelectionWatcher(Form host)
+        // One pill per desktop. The tray service and the window shell each build their
+        // own watcher, and while both were alive a drag produced two identical pills
+        // (two hooks, two buttons). The service gets first claim: it runs without a
+        // window and outlives the shell. The mutex is the hard guarantee for the rest —
+        // if the service dies, the window inherits watching within a few seconds.
+        private static Mutex pillMutex;
+        private static bool pillOwned;
+        private readonly bool servicePriority;
+        private bool userEnabled = true;
+        private System.Windows.Forms.Timer ownershipRetry;
+
+        internal SelectionWatcher(Form host, bool servicePriority = false)
         {
             this.host = host;
+            this.servicePriority = servicePriority;
             scale = Native.EffectiveScale();
 
             button = new AskButton(scale);
@@ -1202,11 +1218,93 @@ namespace DshHud
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 90;
             timer.Tick += Poll;
+            hookProc = OnMouseHook;
+
+            if (!TryOwnPill())
+            {
+                enabled = false;
+                Log("pill disabled (owned by another process)");
+                ownershipRetry = new System.Windows.Forms.Timer();
+                ownershipRetry.Interval = 5000;
+                ownershipRetry.Tick += OnOwnershipRetry;
+                ownershipRetry.Start();
+                return;
+            }
+            StartWatch();
+        }
+
+        private bool TryOwnPill()
+        {
+            if (pillOwned) return true;
+            // The window must not race the service: when a live service is around, the
+            // service is the owner no matter who started first.
+            if (!servicePriority && ServiceAlive()) return false;
+            try
+            {
+                if (pillMutex == null) pillMutex = new Mutex(false, @"Local\dsh-mini-pill");
+                bool got;
+                try { got = pillMutex.WaitOne(0); }
+                catch (AbandonedMutexException) { got = true; }
+                if (!got) return false;
+                pillOwned = true;
+                Log("pill owner");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // Never let a mutex problem take the pill away.
+                Log("pill mutex failed: " + ex.Message);
+                pillOwned = true;
+                return true;
+            }
+        }
+
+        private static bool ServiceAlive()
+        {
+            try
+            {
+                string path = System.IO.Path.Combine(HudConfig.Dir, "service.pid");
+                if (!System.IO.File.Exists(path)) return false;
+                string selfName = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
+                foreach (string line in System.IO.File.ReadAllLines(path))
+                {
+                    int pid;
+                    if (!int.TryParse(line.Trim(), out pid) || pid <= 0) continue;
+                    try
+                    {
+                        System.Diagnostics.Process p = System.Diagnostics.Process.GetProcessById(pid);
+                        if (p != null && !p.HasExited && p.ProcessName == selfName) return true;
+                    }
+                    catch { }
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void OnOwnershipRetry(object sender, EventArgs e)
+        {
+            if (!TryOwnPill()) return;
+            ownershipRetry.Stop();
+            ownershipRetry.Tick -= OnOwnershipRetry;
+            ownershipRetry.Dispose();
+            ownershipRetry = null;
+            Log("pill taken over");
+            if (OwnershipGained != null) OwnershipGained();
+            StartWatch();
+        }
+
+        private void StartWatch()
+        {
+            if (enabled) return;
+            enabled = userEnabled;
             timer.Start();
 
             // Event driven watch. Polling stays as a fallback for hosts where the
             // hook cannot be installed.
-            hookProc = OnMouseHook;
             hook = ShellWin.SetWindowsHookEx(ShellWin.WH_MOUSE_LL, hookProc, IntPtr.Zero, 0);
             if (hook == IntPtr.Zero)
                 Log("hook failed err=" + System.Runtime.InteropServices.Marshal.GetLastWin32Error());
@@ -1343,13 +1441,27 @@ namespace DshHud
             get { return enabled; }
             set
             {
-                enabled = value;
-                if (!value) HideButton();
+                userEnabled = value;
+                enabled = value && pillOwned;
+                if (!enabled) HideButton();
             }
         }
 
         public void Dispose()
         {
+            try
+            {
+                if (ownershipRetry != null)
+                {
+                    ownershipRetry.Stop();
+                    ownershipRetry.Tick -= OnOwnershipRetry;
+                    ownershipRetry.Dispose();
+                    ownershipRetry = null;
+                }
+            }
+            catch
+            {
+            }
             try
             {
                 if (hook != IntPtr.Zero) ShellWin.UnhookWindowsHookEx(hook);

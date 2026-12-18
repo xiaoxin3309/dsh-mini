@@ -78,6 +78,12 @@ $refs = @(
 $cscArgs = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/langversion:5')
 $cscArgs += ('/out:' + $exe)
 $cscArgs += ('/win32manifest:' + (Join-Path $here 'app.manifest'))
+# app.ico is both the shell icon and a managed resource (AppIcon.cs picks the frame
+# size for the window and the tray).
+$icon = Join-Path $here 'app.ico'
+if (-not (Test-Path $icon)) { throw "icon missing: $icon (run scripts/make-icon.py)" }
+$cscArgs += ('/win32icon:' + $icon)
+$cscArgs += ('/resource:' + $icon + ',app.ico')
 foreach ($r in $refs) { $cscArgs += ('/r:' + $r) }
 $cscArgs += ('/r:' + (Join-Path $vendor 'Microsoft.Web.WebView2.Core.dll'))
 $cscArgs += ('/r:' + (Join-Path $vendor 'Microsoft.Web.WebView2.WinForms.dll'))
@@ -97,6 +103,8 @@ $cscArgs += (Join-Path $here 'HudWindow.cs')
 $cscArgs += (Join-Path $here 'SelectionWatcher.cs')
 $cscArgs += (Join-Path $here 'Service.cs')
 $cscArgs += (Join-Path $here 'RegionCapture.cs')
+$cscArgs += (Join-Path $here 'TranslateWindow.cs')
+$cscArgs += (Join-Path $here 'AppIcon.cs')
 $cscArgs += (Join-Path $here 'hud-page.g.cs')
 
 & $csc @cscArgs

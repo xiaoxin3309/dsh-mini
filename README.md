@@ -7,6 +7,11 @@
 
 把当前会话一键弹出成一个**独立置顶小窗**，小窗里有整屏截图和框选截图两个键（截图时小窗自己不进入画面，图片直接插进输入框）；在任意程序里选中文字，还会就地弹出「问大肥鱼」小药丸，点一下把小窗叫出来并引用那段话。
 
+> **DSH 0.3.0-rc.3 及以后：必须用 ≥ 0.1.24。**
+> 新版 DSH 把本机访问改成「运行时 token + 登录跳转」（`webserver/entry-url` 签发入口地址），
+> 旧版 dsh-mini 拼出的裸地址会被回 `401`，小窗与划词翻译窗都打不开（白屏）。
+> 0.1.24 起改为取 DSH 签发的入口 URL，并针对 0.2.x 的旧协议保留回退，一套包同时兼容两代。
+
 ```
 主窗 DSH                                     DSH 小窗（WebView2 原生窗口，置顶贴右）
 ┌──────────────────────────────┐            ┌───────────────┐
@@ -40,9 +45,15 @@ DSH 桌面主窗的 `setWindowOpenHandler` 对 http/https 一律 `shell.openExte
 ### 401 与 token
 
 小窗是**独立配置档**，没有主窗 cookie，裸地址会被回 `dsh web authentication required`。
-所以 `/open` 用 `connection.authenticatedUrl()` 取进程 token；小窗打开后 GUI 会 302 到干净 URL
-（query 全丢），因此壳在导航前写入两个 cookie：`dsh_hud=1`（小窗标志）和
-`dsh_hud_session=<会话 id>`（要落哪个会话），页面侧据此恢复。
+DSH 对「怎么拿到这个 token」在 0.3.0-rc.3 改过一次，两种都要处理：
+
+| DSH | token 从哪来 | 落地方式 |
+|---|---|---|
+| ≥ 0.3.0-rc.3 | 监听 `webserver/entry-url` 事件，DSH 把带 `?token=` 的入口地址签好递过来 | 入口页**只认根路径**的 token：先去 `/?token=…` 换 cookie，被 302 到 `/`（query 全丢）后，经 `/dsh-mini/login-hop` 再 303 回 `/` 并补上小窗参数 |
+| 0.2.x | `connection.authenticatedUrl()` 直接拼 `?token=` | 同址 302 到干净 URL |
+
+登录跳转会把 URL 上的 query 全部丢掉，因此壳在导航前另写两个 cookie：`dsh_hud=1`（小窗标志）和
+`dsh_hud_session=<会话 id>`（要落哪个会话），页面侧据此恢复；从来没有 token 的裸地址仍会被拒。
 
 ### 截图（两个键）
 
@@ -95,7 +106,7 @@ PNG → base64 → `postMessage` 给页面 → 走 Lexical 粘贴事件塞进输
 
 | 依赖 | 谁提供 | 说明 |
 |---|---|---|
-| `node` ≥ 20 + DSH ≥ 0.2.0-rc.1 | DSH 本体 | `dsh.compatibility` 声明的范围 |
+| `node` ≥ 20 + DSH ≥ 0.2.0-rc.1 | DSH 本体 | `dsh.compatibility` 声明的范围；DSH ≥ 0.3.0-rc.3 时 dsh-mini 需 ≥ 0.1.24（登录改版） |
 | Windows 10 1903+ / 11，**x64** | 系统 | 原生壳按 `/platform:x64` 编译，`WebView2Loader.dll` 只有 win-x64；`package.json` 有 `"os": ["win32"]` |
 | **.NET Framework 4.x**（4.7.2 以上） | 系统自带 | 原生壳是 WinForms + `csc` 编的 .NET Framework exe；`UIAutomationClient`/`UIAutomationTypes`/`WindowsBase` 都用 GAC 里的系统版本，不用另外装 |
 | **Microsoft Edge WebView2 Runtime** | **需要自备** | 小窗就是 WebView2 窗口，没有它开不出画面。Win11 通常自带；Win10 多数机器随 Edge 已装。缺的话原生壳会弹窗给出官方下载地址（Evergreen 包），装完重开小窗即可。**包内不含 runtime**（几百 MB，且应走系统更新） |
@@ -406,4 +417,3 @@ wv2: ready
   `selectionchange` + 自绘药丸（`dsh-selection-explain` 就是这么做的）——那是另一个功能，不混进本插件。
 * 药丸对小窗和它自己免疫（`OverOwnWindows`），所以在小窗内部划词也不会弹。
 * 标题条图标是 `Segoe MDL2 Assets` 字体，字号偏小（E8BB 关闭键取 8.5f 才和其它图标一样大）。
-
