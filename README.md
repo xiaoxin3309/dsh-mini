@@ -15,6 +15,8 @@
 > **0.1.25：修复 DSH 0.3.0-rc.4 升完级后插件管理页顶部报「本页面的插件未能完成同步」**（`client-modules: could not load "dsh-mini" ... loaded without registering`）。
 > 根因：`lib/client.js` 以 classic script 加载，顶层 `const`（`SCRIPT_ID` 等）挂在全局词法环境；DSH 更新后把 profile 里的包文件重新落盘，HMR 发现 bundle 的 rev 变了就用单成员 URL 重载它，
 > 第二次执行撞上 `Identifier 'SCRIPT_ID' has already been declared`，脚本没跑完 → 没注册 → 整个 client 同步失败。0.1.25 把整个文件包进 IIFE，重载后能正常重新注册并 apply。
+>
+> **0.1.26：修复 0.1.24 引入的「划词药丸不弹」**——服务进程拿到药丸所有权后，`StartWatch()` 因 `if (enabled) return` 提前返回，鼠标钩子、轮询和看门狗都没启动（日志只有 `pill owner`，没有 `hook installed`）。改用独立的 `watching` 标志判断是否已启动后恢复。
 
 ```
 主窗 DSH                                     DSH 小窗（WebView2 原生窗口，置顶贴右）

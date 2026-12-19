@@ -1193,6 +1193,11 @@ namespace DshHud
         private int lastHookTry;
         private Point lastCursor;
         private System.Windows.Forms.Timer hookWatch;
+        // Whether StartWatch has already brought the watch up. Kept separate from
+        // `enabled`: after 0.1.24 `enabled` starts true until the mutex says
+        // otherwise, so using it as the "already started" guard made the owner
+        // skip installing the hook and the timer altogether — no pill at all.
+        private bool watching;
 
         // One pill per desktop. The tray service and the window shell each build their
         // own watcher, and while both were alive a drag produced two identical pills
@@ -1299,7 +1304,8 @@ namespace DshHud
 
         private void StartWatch()
         {
-            if (enabled) return;
+            if (watching) return;
+            watching = true;
             enabled = userEnabled;
             timer.Start();
 
